@@ -398,8 +398,25 @@ def main():
         discover(today)
     discovered = (read_json(disc_path, {}) or {}).get("markets", [])
 
+    # 이전 index 를 바탕으로 시작한다. 한도에 걸려 중간에 멈춰도 못 받은 시장이 목록에서 빠지지 않게 하려는 것이다.
+    old_index = {e["id"]: e for e in (read_json(os.path.join(DATA, "index.json"), {}) or {}).get("markets", [])}
+    order = list(cfg.get("active", []))
+
+    def save_index():
+        for mid in order:                       # 받은 적은 있는데 index 에 없는 시장은 저장된 파일에서 되살린다
+            if mid not in old_index:
+                mk = read_json(os.path.join(DATA, mid + ".json"), None)
+                if mk and mk.get("items"):
+                    up, dn, best, worst, topvol = summarize(mk)
+                    old_index[mid] = {"id": mid, "name": mk.get("name", mid), "date": mk["date"],
+                                      "items": len(mk["items"]), "up": up, "dn": dn,
+                                      "top": best, "bot": worst, "vol": topvol}
+        write_json(os.path.join(DATA, "index.json"),
+                   {"generated": now.isoformat(timespec="seconds"),
+                    "markets": [old_index[m] for m in order if m in old_index]})
+
     index, failed = [], 0
-    for mid in cfg.get("active", []):
+    for mid in order:
         m = by_id.get(mid)
         if not m:
             log("markets.json 에 없는 시장:", mid)
@@ -421,13 +438,15 @@ def main():
         market.update({"id": mid, "name": m.get("label") or name, "code": code, "generated": now.isoformat(timespec="seconds")})
         write_json(os.path.join(DATA, mid + ".json"), market)
         up, dn, best, worst, topvol = summarize(market)
-        index.append({"id": mid, "name": market["name"], "date": market["date"],
-                      "items": len(market["items"]), "up": up, "dn": dn,
-                      "top": best, "bot": worst, "vol": topvol})
+        entry = {"id": mid, "name": market["name"], "date": market["date"],
+                 "items": len(market["items"]), "up": up, "dn": dn,
+                 "top": best, "bot": worst, "vol": topvol}
+        index.append(entry)
+        old_index[mid] = entry
         # 시장 하나가 끝날 때마다 저장해서, 중간에 멈춰도 끝낸 시장은 남게 한다.
-        write_json(os.path.join(DATA, "index.json"),
-                   {"generated": now.isoformat(timespec="seconds"), "markets": index})
-    log("완료: 시장 %d곳, API 호출 %d회" % (len(index), calls))
+        save_index()
+    save_index()
+    log("완료: 이번에 갱신한 시장 %d곳, API 호출 %d회" % (len(index), calls))
     if failed:
         sys.exit(1)
 
