@@ -415,7 +415,7 @@ def main():
                    {"generated": now.isoformat(timespec="seconds"),
                     "markets": [old_index[m] for m in order if m in old_index]})
 
-    index, failed = [], 0
+    index, failed, streak = [], 0, 0
     for mid in order:
         m = by_id.get(mid)
         if not m:
@@ -431,7 +431,12 @@ def main():
         except (RuntimeError, urllib.error.URLError) as e:
             log("  실패:", mask(str(e)))
             failed += 1
+            streak += 1
+            if streak >= 2:      # 연달아 실패하면 API 자체가 응답하지 않는 것이므로 시간만 쓰지 말고 멈춘다
+                log("API 가 응답하지 않아 이번 수집을 멈춥니다. 다음 갱신 때 다시 시도합니다.")
+                break
             continue
+        streak = 0
         if not market:
             log("  데이터 없음")
             continue
