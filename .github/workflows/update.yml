@@ -2,8 +2,10 @@ name: update-data
 
 on:
   schedule:
-    # 한국시간 07:00, 19:00 (UTC 22:00, 10:00)
-    - cron: "0 22,10 * * *"
+    # 한국시간 07:17, 19:17 에 받는다. 정각은 깃허브 예약 실행이 몰려 몇 시간씩 밀리므로 피한다.
+    # 08:47·10:17, 20:47·22:17 은 예비 실행: 앞 실행이 성공했으면 바로 끝나고, 실패했을 때만 다시 받는다.
+    - cron: "17 22,1,10,13 * * *"
+    - cron: "47 23,11 * * *"
   workflow_dispatch:
     inputs:
       discover:
@@ -41,6 +43,7 @@ jobs:
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           DISCOVER: ${{ github.event.inputs.discover }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
           ARCHIVE_DIR: ${{ github.workspace }}/archive-branch
         run: python3 scripts/fetch.py
 

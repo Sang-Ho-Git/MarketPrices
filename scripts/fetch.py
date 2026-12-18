@@ -34,7 +34,8 @@ ARCHIVE_DIR = os.environ.get("ARCHIVE_DIR", "").strip()   # archive 브랜치를
 PAGE_SIZE = 1000
 MAX_CALLS = 2500    # 한 번 실행에서 부를 수 있는 최대 횟수
 MAX_ITEMS = 500     # 시장 파일에 담을 최대 품목(규격) 수, 물량 많은 순
-SCHEMA = 3          # 일별 파일 형식 번호. 바뀌면 지난 날도 다시 받는다.
+SCHEMA = 3              # 일별 파일 형식 번호. 바뀌면 지난 날도 다시 받는다.
+SKIP_HOURS = 5          # 이 시간 안에 전체 수집이 성공했으면 예비 실행은 건너뛴다.
 
 KEY = os.environ.get("DATA_GO_KR_KEY", "").strip()
 calls = 0
@@ -390,6 +391,17 @@ def main():
         sys.exit("환경변수 DATA_GO_KR_KEY 가 없습니다. 저장소 Settings > Secrets 에 넣어주세요.")
     now = datetime.datetime.now(KST)
     today = now.date()
+    # 예비 실행: 최근 SKIP_HOURS 시간 안에 전체 수집이 성공했으면 아무것도 하지 않는다. (수동 실행 FORCE=1 은 항상 받는다)
+    status_path = os.path.join(DATA, "status.json")
+    last_ok = (read_json(status_path, {}) or {}).get("ok")
+    if last_ok and os.environ.get("FORCE") != "1":
+        try:
+            age = (now - datetime.datetime.fromisoformat(last_ok)).total_seconds() / 3600
+        except ValueError:
+            age = None
+        if age is not None and 0 <= age < SKIP_HOURS:
+            log("%.1f시간 전에 수집에 성공했으므로 이번 실행은 건너뜁니다." % age)
+            return
     cfg = read_json(os.path.join(ROOT, "scripts", "markets.json"), {})
     by_id = {m["id"]: m for m in cfg.get("markets", [])}
 
@@ -454,6 +466,8 @@ def main():
     log("완료: 이번에 갱신한 시장 %d곳, API 호출 %d회" % (len(index), calls))
     if failed:
         sys.exit(1)
+    with open(status_path, "w", encoding="utf-8") as fh:
+        json.dump({"ok": now.isoformat(timespec="seconds")}, fh)
 
 
 if __name__ == "__main__":
