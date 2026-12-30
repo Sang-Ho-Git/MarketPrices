@@ -30,7 +30,7 @@ KST = datetime.timezone(datetime.timedelta(hours=9))
 
 WINDOW = 14         # 저장소(main)에 두는 최근 일수. 이보다 오래된 날은 archive 로 옮긴다.
 GRAPH_DAYS = 7      # 그래프에 쓰는 최근 일수
-REFRESH_DAYS = 2    # 항상 다시 받을 최근 며칠
+REFRESH_DAYS = int(os.environ.get("REFRESH_DAYS", "2"))    # 항상 다시 받을 최근 며칠 (PC 에서는 주말 공백을 메우려고 더 길게 준다)
 ARCHIVE_DIR = os.environ.get("ARCHIVE_DIR", "").strip()   # archive 브랜치를 내려받은 폴더
 PAGE_SIZE = 1000
 MAX_CALLS = 2500    # 한 번 실행에서 부를 수 있는 최대 횟수
@@ -131,7 +131,7 @@ def write_json(path, obj):
     if old is not None and strip_generated(old) == strip_generated(obj):
         return False
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
     return True
 
@@ -500,7 +500,7 @@ def main():
         sys.exit(UNREACHABLE)
     if failed:
         sys.exit(1)
-    with open(status_path, "w", encoding="utf-8") as fh:
+    with open(status_path, "w", encoding="utf-8", newline="\n") as fh:
         json.dump({"ok": now.isoformat(timespec="seconds")}, fh)
 
 
