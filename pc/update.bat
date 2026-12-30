@@ -15,6 +15,7 @@ where python >nul 2>nul || set PY=py
   git diff --cached --quiet || git commit -m "data: PC update"
   git pull --rebase origin main
   git push origin HEAD:main
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0backup.ps1"
   echo ==== done %time%
 ) > pc\last-run.log 2>&1
 endlocal

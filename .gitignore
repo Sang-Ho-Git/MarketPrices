@@ -1,3 +1,4 @@
 archive-branch/
 __pycache__/
 pc/last-run.log
+backup/

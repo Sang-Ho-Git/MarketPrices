@@ -31,3 +31,5 @@
     irm https://raw.githubusercontent.com/Sang-Ho-Git/MarketPrices/main/pc/setup.ps1 | iex
 
 인증키는 이 PC 의 사용자 환경변수에만 저장됩니다. 실행 기록은 `pc\last-run.log` 에 남습니다. 예약을 없애려면 작업 스케줄러에서 `MarketPrices` 를 삭제하세요.
+
+PC 는 수집을 마칠 때마다 Releases 의 월별 압축 파일 중 아직 없는 것을 `backup` 폴더에 내려받습니다. 폴더를 옮기려면 PowerShell 에서 `irm https://raw.githubusercontent.com/Sang-Ho-Git/MarketPrices/main/pc/move.ps1 | iex` 를 실행하세요.
