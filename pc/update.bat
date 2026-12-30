@@ -4,7 +4,7 @@ rem Run by Windows Task Scheduler. Log: pc\last-run.log
 setlocal
 cd /d "%~dp0.."
 set PYTHONUTF8=1
-set REFRESH_DAYS=4
+set REFRESH_DAYS=10
 set PY=python
 where python >nul 2>nul || set PY=py
 (
