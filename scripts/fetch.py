@@ -16,6 +16,7 @@ import datetime
 import json
 import os
 import shutil
+import socket
 import sys
 import time
 import urllib.error
@@ -33,7 +34,7 @@ REFRESH_DAYS = 2    # 항상 다시 받을 최근 며칠
 ARCHIVE_DIR = os.environ.get("ARCHIVE_DIR", "").strip()   # archive 브랜치를 내려받은 폴더
 PAGE_SIZE = 1000
 MAX_CALLS = 2500    # 한 번 실행에서 부를 수 있는 최대 횟수
-MAX_ITEMS = 500     # 시장 파일에 담을 최대 품목(규격) 수, 물량 많은 순
+MAX_ITEMS = 1500    # 시장 파일에 담을 최대 품목(규격) 수, 물량 많은 순
 SCHEMA = 3              # 일별 파일 형식 번호. 바뀌면 지난 날도 다시 받는다.
 SKIP_HOURS = 5          # 이 시간 안에 전체 수집이 성공했으면 예비 실행은 건너뛴다.
 
@@ -276,8 +277,15 @@ def build_market(days_data):
     for d in dates:
         corp_names.update(days_data[d].get("names") or {})
     graph = set(dates[-GRAPH_DAYS:])
+    # 최근 7일 안에 한 번이라도 거래된 규격을 모두 담는다. (오늘 아직 거래 전이거나 며칠에 한 번 나오는 규격이 목록에서 빠지지 않게)
+    last_day = {}
+    for d in dates[-GRAPH_DAYS:]:
+        for key, x in days_data[d]["items"].items():
+            if x["q"] > 0:
+                last_day[key] = d
     out = []
-    for key, it in days_data[latest]["items"].items():
+    for key, ld in last_day.items():
+        it = days_data[ld]["items"][key]
         week, wd, cd = [], [], {}
         for d in dates:
             x = days_data[d]["items"].get(key)
@@ -290,9 +298,12 @@ def build_market(days_data):
                                  whole(v[3]) if len(v) > 3 else None]
                                 for c, v in x["corps"].items()),
                                key=lambda z: z[2], reverse=True)
-        out.append({"n": it["n"], "v": it["v"], "u": it["u"], "c": it["c"],
-                    "week": week, "wdays": wd, "vol": whole(it["q"]), "cd": cd})
-    out.sort(key=lambda x: x["vol"], reverse=True)
+        rec = {"n": it["n"], "v": it["v"], "u": it["u"], "c": it["c"],
+               "week": week, "wdays": wd, "vol": whole(it["q"]), "cd": cd}
+        if ld != latest:
+            rec["last"] = ld          # 가장 최근 날짜에는 거래가 없었다: 값은 이 날짜의 것이다
+        out.append(rec)
+    out.sort(key=lambda x: ("last" in x, -x["vol"]))
     out = out[:MAX_ITEMS]
     used = {z[0] for it in out for lst in it["cd"].values() for z in lst}
     return {"date": latest, "dates": dates, "corps": {c: n for c, n in corp_names.items() if c in used},
@@ -305,7 +316,7 @@ def summarize(market):
     best = worst = None
     for it in market["items"]:
         w = it["week"]
-        if len(w) >= 2 and w[-2]:
+        if len(w) >= 2 and w[-2] and "last" not in it:
             pct = (w[-1] - w[-2]) / w[-2] * 100
             if pct > 0.05:
                 up += 1
@@ -318,13 +329,29 @@ def summarize(market):
                 worst = rec
     def kg_of(x):
         m = re.match(r"^([\d.]+)\s*kg", x.get("u", ""))
-        return (x.get("vol") or 0) * float(m.group(1)) if m else 0
+        return (x.get("vol") or 0) * float(m.group(1)) if m and "last" not in x else 0
     ranked = sorted(market["items"], key=kg_of, reverse=True)[:2]
     topvol = [{"n": x["n"], "v": x.get("v", ""), "kg": round(kg_of(x))} for x in ranked]
     return up, dn, best, worst, topvol
 
 
 # ---------------------------------------------------------------- 메인
+UNREACHABLE = 75     # 이 서버에서 API 에 닿지 않는다는 종료 코드. 워크플로가 다른 서버에서 다시 시도한다.
+
+
+def reachable():
+    """API 서버에 연결이 되는지 빠르게 확인한다. (깃허브 서버에 따라 연결 자체가 안 되는 경우가 있다)"""
+    host = urllib.parse.urlsplit(BASE).hostname
+    for i in range(3):
+        try:
+            socket.create_connection((host, 443), timeout=8).close()
+            return True
+        except OSError as e:
+            log("  접속 확인 %d/3 실패: %s" % (i + 1, e))
+            time.sleep(2)
+    return False
+
+
 def collect_market(m, code, today):
     days_data = {}
     base = os.path.join(DATA, "daily", m["id"])
@@ -333,12 +360,14 @@ def collect_market(m, code, today):
         ds = (today - datetime.timedelta(days=back)).isoformat()
         path = os.path.join(base, ds + ".json")
         cached = read_json(path)
-        if cached and cached.get("v") == SCHEMA and cached.get("items") and back >= REFRESH_DAYS:
+        if cached and cached.get("v") == SCHEMA and (cached.get("items") or cached.get("final")) and back >= REFRESH_DAYS:
             days_data[ds] = cached
             continue
         rows, total = fetch_all({"cond[whsl_mrkt_cd::EQ]": code, "cond[trd_clcln_ymd::EQ]": ds})
         items, names = agg(rows)
         day = {"v": SCHEMA, "date": ds, "rows": len(rows), "names": names, "items": items}
+        if back >= REFRESH_DAYS:
+            day["final"] = True      # 이틀 지난 날의 결과는 확정으로 본다 (휴장일을 매번 다시 묻지 않는다)
         files = lots_files(rows)
         for cc, content in files.items():
             write_json(os.path.join(lots_base, ds, cc + ".json"), content)
@@ -402,6 +431,9 @@ def main():
         if age is not None and 0 <= age < SKIP_HOURS:
             log("%.1f시간 전에 수집에 성공했으므로 이번 실행은 건너뜁니다." % age)
             return
+    if not reachable():
+        log("이 서버에서는 API 서버에 연결되지 않습니다. 다른 서버에서 다시 시도합니다.")
+        sys.exit(UNREACHABLE)
     cfg = read_json(os.path.join(ROOT, "scripts", "markets.json"), {})
     by_id = {m["id"]: m for m in cfg.get("markets", [])}
 
@@ -464,6 +496,8 @@ def main():
         save_index()
     save_index()
     log("완료: 이번에 갱신한 시장 %d곳, API 호출 %d회" % (len(index), calls))
+    if streak >= 2:
+        sys.exit(UNREACHABLE)
     if failed:
         sys.exit(1)
     with open(status_path, "w", encoding="utf-8") as fh:
